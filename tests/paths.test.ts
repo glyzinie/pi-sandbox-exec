@@ -47,11 +47,9 @@ describe("sandbox paths", () => {
   it("canonicalizes symlinks and deduplicates temporary roots", () => {
     const alias = join(fixture.root, "workspace-alias");
     symlinkSync(fixture.workspace, alias);
-    assert.equal(paths(alias).workspaceRoot, fixture.workspace);
-    assert.deepEqual(paths(alias, [fixture.temporary, fixture.temporary]).writableRoots, [
-      fixture.workspace,
-      fixture.temporary,
-    ]);
+    const resolved = paths(alias, [fixture.temporary, alias, fixture.temporary]);
+    assert.equal(resolved.workspaceRoot, fixture.workspace);
+    assert.deepEqual(resolved.writableRoots, [fixture.workspace, fixture.temporary]);
   });
 
   it("does not re-resolve frozen roots when the profile is generated", () => {

@@ -23,7 +23,8 @@ function createMockExecution(t: TestContext) {
   const kill = t.mock.method(process, "kill", () => true);
   // operations.ts imports spawn as a named ESM binding.
   syncBuiltinESMExports();
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  t.mock.method(performance, "now", () => Date.now());
 
   const operations = createSandboxOperations(resolveSandboxPaths(fixture.workspace, {
     home: fixture.home,
@@ -43,7 +44,7 @@ function createMockExecution(t: TestContext) {
 
   const running = run(operations, fixture.workspace, "mock command");
   stdout.emit("data", Buffer.from("head"));
-  return { child, stdout, stderr, kill, running };
+  return { child, stdout, stderr, kill, running, operations };
 }
 
 describeMac("sandbox output draining", () => {
@@ -62,6 +63,18 @@ describeMac("sandbox output draining", () => {
     assert.equal(kill.mock.callCount(), 1);
     assert.deepEqual(await running, { exitCode: 0, output: "head" + "tail".repeat(5) });
     assert.deepEqual(kill.mock.calls[0]?.arguments, [-MOCK_PID, "SIGKILL"]);
+  });
+
+  it("waits for the shell if both output streams end before exit", async (t) => {
+    const { child, stdout, stderr, kill, running } = createMockExecution(t);
+    stdout.emit("end");
+    stderr.emit("end");
+    t.mock.timers.tick(1_000);
+    assert.equal(kill.mock.callCount(), 0);
+
+    child.emit("exit", 7, null);
+    assert.equal(kill.mock.callCount(), 1);
+    assert.deepEqual(await running, { exitCode: 7, output: "head" });
   });
 
   it("finishes as soon as both output streams end after the shell exits", async (t) => {
@@ -93,6 +106,18 @@ describeMac("sandbox output draining", () => {
 
     t.mock.timers.tick(1_000);
     assert.equal(kill.mock.callCount(), 1);
+  });
+
+  it("keeps the original idle deadline when shutdown interrupts the drain", async (t) => {
+    const { child, kill, running, operations } = createMockExecution(t);
+    child.emit("exit", 0, null);
+    t.mock.timers.tick(90);
+    const rejected = assert.rejects(running, /aborted/);
+    const shutdown = operations.dispose();
+    assert.equal(kill.mock.callCount(), 1);
+
+    t.mock.timers.tick(10);
+    await Promise.all([rejected, shutdown]);
   });
 
   it("enforces the one-second drain limit even while output continues", async (t) => {

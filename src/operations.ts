@@ -39,6 +39,23 @@ function exitStatus(code: number | null, signal: NodeJS.Signals | null): number 
   return code ?? (signal ? 128 + osConstants.signals[signal] : 1);
 }
 
+// Only the idle deadline moves when trailing output arrives. A single timer
+// checks both deadlines without rescheduling on every chunk.
+function startOutputDrain(finish: () => void) {
+  let lastOutputAt = performance.now();
+  const deadline = lastOutputAt + OUTPUT_DRAIN_MS;
+  const check = () => {
+    const remaining = Math.min(lastOutputAt + OUTPUT_IDLE_MS, deadline) - performance.now();
+    if (remaining <= 0) finish();
+    else timer = setTimeout(check, Math.ceil(remaining));
+  };
+  let timer = setTimeout(check, OUTPUT_IDLE_MS);
+  return {
+    recordOutput() { lastOutputAt = performance.now(); },
+    cancel() { clearTimeout(timer); },
+  };
+}
+
 export function createSandboxOperations(paths: SandboxPaths): SandboxOperations {
   if (process.platform !== "darwin") {
     throw new Error("pi-sandbox-exec supports macOS only");
@@ -69,24 +86,20 @@ export function createSandboxOperations(paths: SandboxPaths): SandboxOperations 
         });
 
         let settled = false;
-        let exited = false;
         let status = 1;
         let timedOut = false;
         let failure: Error | undefined;
-        let stdoutEnded = false;
-        let stderrEnded = false;
+        let openStreams = 2;
+        let drain: ReturnType<typeof startOutputDrain> | undefined;
         let timeoutTimer: NodeJS.Timeout | undefined;
-        let idleTimer: NodeJS.Timeout | undefined;
-        let drainTimer: NodeJS.Timeout | undefined;
         let stopTimer: NodeJS.Timeout | undefined;
 
         const finish = () => {
           if (settled) return;
           settled = true;
           clearTimeout(timeoutTimer);
-          clearTimeout(idleTimer);
-          clearTimeout(drainTimer);
           clearTimeout(stopTimer);
+          drain?.cancel();
           combinedSignal.removeEventListener("abort", stop);
           child.stdout?.removeListener("data", handleData);
           child.stderr?.removeListener("data", handleData);
@@ -104,13 +117,8 @@ export function createSandboxOperations(paths: SandboxPaths): SandboxOperations 
 
         const stop = () => {
           killProcessGroup(child);
-          // Detached descendants can retain pipes even after the shell is killed.
-          stopTimer ??= setTimeout(finish, OUTPUT_DRAIN_MS);
-        };
-
-        const armIdleTimer = () => {
-          clearTimeout(idleTimer);
-          idleTimer = setTimeout(finish, OUTPUT_IDLE_MS);
+          // Inherited pipes can remain open. After exit the drain already bounds this wait.
+          if (!drain) stopTimer ??= setTimeout(finish, OUTPUT_DRAIN_MS);
         };
 
         const handleData = (data: Buffer) => {
@@ -121,38 +129,25 @@ export function createSandboxOperations(paths: SandboxPaths): SandboxOperations 
             failure = error instanceof Error ? error : new Error(String(error));
             stop();
           }
-          if (exited) armIdleTimer();
+          drain?.recordOutput();
         };
 
-        const finishIfDrained = () => {
-          if (exited && stdoutEnded && stderrEnded) finish();
+        const outputEnded = () => {
+          openStreams--;
+          if (openStreams === 0 && drain) finish();
         };
 
-        child.stdout?.on("data", handleData);
-        child.stderr?.on("data", handleData);
-        child.stdout?.once("end", () => {
-          stdoutEnded = true;
-          finishIfDrained();
-        });
-        child.stderr?.once("end", () => {
-          stderrEnded = true;
-          finishIfDrained();
-        });
+        child.stdout?.on("data", handleData).once("end", outputEnded);
+        child.stderr?.on("data", handleData).once("end", outputEnded);
         child.once("error", (error) => {
           failure = error;
           finish();
         });
         child.once("exit", (code, exitSignal) => {
           if (settled) return;
-          exited = true;
           status = exitStatus(code, exitSignal);
-          finishIfDrained();
-          if (!settled) {
-            // Preserve trailing output, but neither quiet nor chatty descendants
-            // may keep a completed shell's tool call alive indefinitely.
-            armIdleTimer();
-            drainTimer = setTimeout(finish, OUTPUT_DRAIN_MS);
-          }
+          if (openStreams === 0) finish();
+          else drain = startOutputDrain(finish);
         });
         child.once("close", (code, exitSignal) => {
           status = exitStatus(code, exitSignal);

@@ -13,7 +13,7 @@ interface PathOptions {
 }
 
 export function canonicalDirectory(path: string): string {
-  const canonical = realpathSync(resolve(path));
+  const canonical = realpathSync.native(resolve(path));
   if (!statSync(canonical).isDirectory()) {
     throw new Error(`Sandbox path is not a directory: ${path}`);
   }
@@ -44,18 +44,19 @@ export function resolveSandboxPaths(
     );
   }
 
-  const tempRoots = temporaryRoots.map((path) => {
+  const writableRoots = new Set([workspaceRoot]);
+  for (const path of temporaryRoots) {
     const root = canonicalDirectory(path);
     if (isInside(homeRoot, root)) {
       throw new Error(`Temporary directory would expose the home directory: ${root}`);
     }
-    return root;
-  });
+    writableRoots.add(root);
+  }
 
   // Resolve once per session. Re-resolving an allowed root after a symlink change
   // must not silently expand the next command's write permissions.
   return Object.freeze({
     workspaceRoot,
-    writableRoots: Object.freeze([...new Set([workspaceRoot, ...tempRoots])]),
+    writableRoots: Object.freeze([...writableRoots]),
   });
 }
