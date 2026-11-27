@@ -40,7 +40,9 @@ describe("Pi registration", () => {
     const host = createHost(process.cwd());
     assert.equal(host.tool.name, "bash");
     assert.equal(host.tool.label, "bash (sandbox-exec)");
-    assert.ok(host.tool.outputSchema);
+    assert.partialDeepStrictEqual(host.tool.outputSchema, {
+      properties: { full_output_error: { type: "string" } },
+    });
     assert.equal(typeof host.tool.renderCall, "function");
     assert.equal(typeof host.tool.renderResult, "function");
     await assert.rejects(async () => host.execute("true"), /not initialized/);

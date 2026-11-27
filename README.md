@@ -66,7 +66,7 @@ It only replaces the agent-facing `bash` tool backend.
 
 ## Execution behavior
 
-- Pi's built-in output handling, structured results, renderers, and current-session `PI_*` environment variables are preserved.
+- Pi's built-in output handling, structured results, renderers, and current-session `PI_*` environment variables are preserved. If Pi cannot save the full output, a truncated structured result reports `full_output_error` instead of `full_output_path`.
 - Commands use `/bin/bash -c`. Pi's `shellPath` and `shellCommandPrefix` settings are not inherited by this backend.
 - Timeouts must be finite, positive seconds within the Node.js timer limit. Omitting `timeout` imposes no execution deadline.
 - Abort, timeout, session replacement, and shutdown terminate active command process groups. Signal exits use the conventional `128 + signal number` status.
@@ -76,7 +76,7 @@ It only replaces the agent-facing `bash` tool backend.
 
 - macOS with `/usr/bin/sandbox-exec` and Apple's `bsd.sb` profile
 - Node.js 22.19 or newer
-- Pi exposing `createBashToolDefinition` and `BashOperations`; tested against **0.99.1**
+- Pi exposing `createBashToolDefinition` and `BashOperations`; tested against **1.6.1**
 
 Seatbelt profiles use Apple-private interfaces and may vary between macOS releases. The integration tests exercise the actual OS sandbox rather than only checking generated profile text.
 
